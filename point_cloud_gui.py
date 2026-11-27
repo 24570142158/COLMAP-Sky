@@ -44,6 +44,7 @@ MAP_ROOT = ROOT / "Map"
 FRAME_SCRIPT = ROOT / "video_frames" / "extract_frames.py"
 CAMERA_MASK_1280 = ROOT / "camera-mask-ui-1280x720.png"
 CAMERA_MASK_1920 = ROOT / "camera-mask-ui-1920x1080.png"
+APPLICATION_DIRECTORIES = (ROOT / "video_frames", MODELS_DIR, SCREENSHOT_ROOT, MAP_ROOT, ROOT / "logs")
 
 COLMAP_RELEASES_URL = "https://github.com/colmap/colmap/releases"
 
@@ -185,6 +186,20 @@ def screenshot_dir(project_name: str) -> Path:
 
 def map_dir(project_name: str) -> Path:
     return MAP_ROOT / project_name
+
+
+def ensure_application_directories() -> None:
+    """COLMAP 可用后初始化应用需要的目录。"""
+
+    for directory in APPLICATION_DIRECTORIES:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise WorkflowError(f"无法创建程序目录 {directory}：{exc}") from exc
+
+
+def default_camera_mask_path() -> str:
+    return str(CAMERA_MASK_1920) if CAMERA_MASK_1920.is_file() else ""
 
 
 # ---------------------------------------------------------------------------
@@ -1278,8 +1293,9 @@ class PointCloudApp:
         self.gpu_var = tk.BooleanVar(value=True)
         self.fixed_camera_var = tk.BooleanVar(value=True)
         self.threads_var = tk.StringVar(value="8")
-        self.mask_var = tk.StringVar(value="")
-        self.mask_enabled_var = tk.BooleanVar(value=False)
+        default_mask = default_camera_mask_path()
+        self.mask_var = tk.StringVar(value=default_mask)
+        self.mask_enabled_var = tk.BooleanVar(value=bool(default_mask))
 
         # 查看页
         self.view_project_var = tk.StringVar()
@@ -1867,7 +1883,7 @@ class PointCloudApp:
             self.events.put(("log", f"点云工作区：{plan.map_path}"))
             self.events.put(("log", f"COLMAP：{COLMAP_EXE}"))
             if plan.mode == "resume":
-                self.events.put(("log", f"从检查点继续：已完成 {plan.start_stage} 个阶段，跳过阶段 1-{plan.start_stage}。"))
+                self.events.put(("log", f"从检查点继续：已完成 {plan.start_stage} 个阶段，跳过前 {plan.start_stage} 个阶段。"))
 
             write_state(
                 state_path_map,
@@ -2114,10 +2130,10 @@ def startup_error_message() -> str:
     )
 
 
-def show_startup_error(message: str) -> None:
+def show_startup_error(message: str, title: str = "无法启动：缺少 COLMAP") -> None:
     root = tk.Tk()
     root.withdraw()
-    messagebox.showerror("无法启动：缺少 COLMAP", message, parent=root)
+    messagebox.showerror(title, message, parent=root)
     root.destroy()
 
 
@@ -2125,6 +2141,11 @@ def main() -> int:
     if not COLMAP_EXE.is_file():
         show_startup_error(startup_error_message())
         return 2
+    try:
+        ensure_application_directories()
+    except WorkflowError as exc:
+        show_startup_error(str(exc), title="无法创建程序目录")
+        return 3
     root = tk.Tk()
     PointCloudApp(root)
     root.mainloop()

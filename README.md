@@ -12,6 +12,7 @@ COLMAP_new/
   plugins/                官方发行包的 Qt 插件（不进版本库）
   models/                 词汇树等模型文件（不进版本库，可选）
   video_frames/           抽帧模块程序目录（不存放截图成品）
+  logs/                   COLMAP 运行日志
   Screenshot/<项目名>/     一个项目的全部输入图片 + project.json
   Map/<项目名>/            唯一重建工作区：database.db、sparse/0、dense、fused.ply、检查点
   point_cloud_gui.py      主程序
@@ -33,6 +34,8 @@ COLMAP_new/plugins/...
 
 程序只认 `bin/colmap.exe` 这一个位置，不会回退到系统 PATH、Conda 环境或其他未知版本。
 缺失时程序会在显示主窗口前弹出下载地址与预期位置，然后退出；不会自动下载或覆盖 COLMAP。
+找到 COLMAP 后，程序会自动创建 `video_frames/`、`models/`、`Screenshot/`、`Map/` 和 `logs/`。
+重建设置默认启用项目目录中的 `camera-mask-ui-1920x1080.png`，也可在页面中更换。
 
 需要回环检测时，把 `vocab_tree_faiss_flickr100K_words256K.bin` 放到 `models/`。
 没有它时“回环检测”不可用，其余流程不受影响。
@@ -100,10 +103,10 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 }
 ```
 
-续接要求：两份清单一致、实际图片的路径/大小/SHA-256 与清单完全一致、`database.db`
+常规续接要求：两份清单一致、实际图片的路径/大小/SHA-256 与清单完全一致、`database.db`
 的 `images` 表与清单集合完全相等、`sparse/0` 通过 `model_analyzer` 确认已注册图像且
-点云非空、检查点状态未完成且 `completed_stage >= 3`。任何一项不满足都会拒绝并保持
-GUI 打开，且不修改任何文件。
+点云非空、检查点状态未完成且 `completed_stage >= 3`。中断发生在特征提取、图像匹配或稀疏建图
+阶段时不支持续接。其它校验失败会拒绝续接并保持 GUI 打开。
 
 阶段索引固定为 0 特征提取、1 图像匹配、2 稀疏建图、3 图像去畸变、4 稠密深度、
 5 点云融合。`completed_stage = 3` 表示前三个阶段已完成，续接从索引 3 开始，不会再调用
