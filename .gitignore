@@ -1,47 +1,41 @@
-# Python environments, caches, and generated files
-__pycache__/
-.idea/
-*.py[cod]
+# ---------------------------------------------------------------------------
+# 本地环境与缓存
+# ---------------------------------------------------------------------------
 .venv/
-.hloc-env/
-.hloc-*/
+__pycache__/
+*.py[cod]
+.idea/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 
-# Local COLMAP binaries, plugins, vocabularies, and model weights
+# ---------------------------------------------------------------------------
+# COLMAP 发行包与模型文件：不进版本库（含 DLL、Qt 插件、词汇树）
+# ---------------------------------------------------------------------------
 bin/
 plugins/
 models/
-Hierarchical-Localization-master/
-*.db
-*.h5
-*.pt
-*.pth
-*.ckpt
-*.onnx
 
-# Reconstruction products and local datasets
-Preconstruction_*/
-reconstruction_*/
-test/
-gui-global/
-video_frames/*
-!video_frames/extract_frames.py
-!video_frames/extract_frames.bat
-!video_frames/requirements.txt
-!video_frames/README.md
-screenshot_localization/images/
-screenshot_localization/comparison/
-screenshot_localization/colmap_model/
-screenshot_localization/camera_poses.csv
+# ---------------------------------------------------------------------------
+# 用户数据与重建产物：绝不进版本库
+# ---------------------------------------------------------------------------
+Screenshot/
+Map/
+*.ply
 *.mp4
 *.mov
 *.mkv
 *.avi
-*.ply
+*.mts
 
-# Local experiment outputs and recovery copies
-docs/backups/
-docs/records/*/tmp-materials/
-tracking-benchmark-*/
+# ---------------------------------------------------------------------------
+# 本地自测与临时产物
+# ---------------------------------------------------------------------------
+.selftest/
+*.db
+*.log
+
+/logs/
+
+/tests/
+/RUN_TESTS.bat

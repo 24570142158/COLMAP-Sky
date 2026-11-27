@@ -29,12 +29,39 @@ rem CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 rem ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 rem POSSIBILITY OF SUCH DAMAGE.
 
-set SCRIPT_PATH=%~dp0
+setlocal
+set "SCRIPT_PATH=%~dp0"
+set "PATH=%SCRIPT_PATH%bin;%PATH%"
+set "QT_PLUGIN_PATH=%SCRIPT_PATH%plugins;%QT_PLUGIN_PATH%"
+set "LOG_DIR=%SCRIPT_PATH%logs"
+if not exist "%LOG_DIR%\." mkdir "%LOG_DIR%"
+if not exist "%LOG_DIR%\." exit /b 1
 
-set PATH=%SCRIPT_PATH%\bin;%PATH%
-set QT_PLUGIN_PATH=%SCRIPT_PATH%\plugins;%QT_PLUGIN_PATH%
+if "%~1"=="" goto gui
+:scan
+if "%~1"=="" goto run
+if /i "%~1"=="-h" goto help
+if /i "%~1"=="--help" goto help
+if /i "%~1"=="help" goto help
+if /i "%~1"=="--log_path" goto custom
+shift
+goto scan
 
-set ARGUMENTS=%*
-if "%ARGUMENTS%"=="" set ARGUMENTS=gui
+:gui
+"%SCRIPT_PATH%bin\colmap.exe" gui --log_path "%LOG_DIR%"
+exit /b %errorlevel%
 
-"%SCRIPT_PATH%\bin\colmap" %ARGUMENTS%
+:help
+pushd "%LOG_DIR%" || exit /b 1
+"%SCRIPT_PATH%bin\colmap.exe" %*
+set "COLMAP_EXIT=%errorlevel%"
+popd
+exit /b %COLMAP_EXIT%
+
+:custom
+"%SCRIPT_PATH%bin\colmap.exe" %*
+exit /b %errorlevel%
+
+:run
+"%SCRIPT_PATH%bin\colmap.exe" %* --log_path "%LOG_DIR%"
+exit /b %errorlevel%
