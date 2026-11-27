@@ -44,6 +44,7 @@ MAP_ROOT = ROOT / "Map"
 FRAME_SCRIPT = ROOT / "video_frames" / "extract_frames.py"
 CAMERA_MASK_1280 = ROOT / "camera-mask-ui-1280x720.png"
 CAMERA_MASK_1920 = ROOT / "camera-mask-ui-1920x1080.png"
+APPLICATION_DIRECTORIES = (ROOT / "video_frames", MODELS_DIR, SCREENSHOT_ROOT, MAP_ROOT, ROOT / "logs")
 
 COLMAP_RELEASES_URL = "https://github.com/colmap/colmap/releases"
 
@@ -185,6 +186,20 @@ def screenshot_dir(project_name: str) -> Path:
 
 def map_dir(project_name: str) -> Path:
     return MAP_ROOT / project_name
+
+
+def ensure_application_directories() -> None:
+    """COLMAP 可用后初始化应用需要的目录。"""
+
+    for directory in APPLICATION_DIRECTORIES:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise WorkflowError(f"无法创建程序目录 {directory}：{exc}") from exc
+
+
+def default_camera_mask_path() -> str:
+    return str(CAMERA_MASK_1920) if CAMERA_MASK_1920.is_file() else ""
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +772,7 @@ class ReconstructionPlan:
     start_stage: int
     options: ReconstructionOptions
     state: dict = field(default_factory=dict)
+    reset_partial_database: bool = False
 
 
 def ensure_project_directories(project_name: str) -> tuple[Path, Path]:
@@ -864,6 +880,33 @@ def prepare_resume_project(project_name: str, options: ReconstructionOptions) ->
             )
 
     completed_stage = state["completed_stage"]
+    if completed_stage == 0:
+        current_stage = state["current_stage"]
+        if current_stage not in ("", STAGE_NAMES[0]):
+            raise WorkflowError(
+                f"检查点阶段与 completed_stage 不一致（{current_stage!r}，completed_stage=0），已阻止续接。"
+            )
+
+        actual_entries = compute_image_entries(images_dir)
+        image_problems = compare_image_entries(screenshot_manifest["images"], actual_entries)
+        if image_problems:
+            raise WorkflowError(
+                "截图目录中的实际图片与 project.json 不一致，已阻止续接，未修改任何文件：\n"
+                + "\n".join(f"· {item}" for item in image_problems)
+            )
+
+        return ReconstructionPlan(
+            project_name=name,
+            project_id=screenshot_manifest["project_id"],
+            images_dir=images_dir,
+            map_path=target_map,
+            mode="resume",
+            start_stage=0,
+            options=options,
+            state=state,
+            reset_partial_database=True,
+        )
+
     if completed_stage < SPARSE_STAGES_DONE:
         raise WorkflowError(
             f"检查点显示只完成 {completed_stage} 个阶段，稀疏建图尚未成功结束（completed_stage="
@@ -916,6 +959,20 @@ def prepare_resume_project(project_name: str, options: ReconstructionOptions) ->
         options=saved_options,
         state=state,
     )
+
+
+def reset_partial_feature_database(map_path: Path) -> None:
+    """清除未完成的特征提取数据库及 SQLite 临时文件。"""
+
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path = map_path / f"{DATABASE_NAME}{suffix}"
+        if path.exists():
+            if not path.is_file():
+                raise WorkflowError(f"无法重试特征提取，数据库路径不是文件：{path}")
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise WorkflowError(f"无法重置未完成的特征数据库 {path}：{exc}") from exc
 
 
 def fused_ply_vertex_count(path: Path) -> int:
@@ -1278,8 +1335,9 @@ class PointCloudApp:
         self.gpu_var = tk.BooleanVar(value=True)
         self.fixed_camera_var = tk.BooleanVar(value=True)
         self.threads_var = tk.StringVar(value="8")
-        self.mask_var = tk.StringVar(value="")
-        self.mask_enabled_var = tk.BooleanVar(value=False)
+        default_mask = default_camera_mask_path()
+        self.mask_var = tk.StringVar(value=default_mask)
+        self.mask_enabled_var = tk.BooleanVar(value=bool(default_mask))
 
         # 查看页
         self.view_project_var = tk.StringVar()
@@ -1866,6 +1924,9 @@ class PointCloudApp:
             self.events.put(("log", f"截图目录：{plan.images_dir}"))
             self.events.put(("log", f"点云工作区：{plan.map_path}"))
             self.events.put(("log", f"COLMAP：{COLMAP_EXE}"))
+            if plan.reset_partial_database:
+                self.events.put(("log", "首阶段尚未完成，正在清理未完成的特征数据库后重新提取特征。"))
+                reset_partial_feature_database(plan.map_path)
             if plan.mode == "resume":
                 self.events.put(("log", f"从检查点继续：已完成 {plan.start_stage} 个阶段，跳过阶段 1-{plan.start_stage}。"))
 
@@ -2114,10 +2175,10 @@ def startup_error_message() -> str:
     )
 
 
-def show_startup_error(message: str) -> None:
+def show_startup_error(message: str, title: str = "无法启动：缺少 COLMAP") -> None:
     root = tk.Tk()
     root.withdraw()
-    messagebox.showerror("无法启动：缺少 COLMAP", message, parent=root)
+    messagebox.showerror(title, message, parent=root)
     root.destroy()
 
 
@@ -2125,6 +2186,11 @@ def main() -> int:
     if not COLMAP_EXE.is_file():
         show_startup_error(startup_error_message())
         return 2
+    try:
+        ensure_application_directories()
+    except WorkflowError as exc:
+        show_startup_error(str(exc), title="无法创建程序目录")
+        return 3
     root = tk.Tk()
     PointCloudApp(root)
     root.mainloop()
