@@ -1,75 +1,123 @@
-# COLMAP 点云重建
+# COLMAP 点云项目
 
-Windows 下的视频抽帧与 COLMAP 点云重建工具。使用照片或视频生成稀疏模型和稠密点云。重建不需要 HLoc、PyTorch 或单独安装 CUDA Toolkit。
+Windows 下的点云项目工具：视频截取 → COLMAP 稀疏/稠密重建 → 未完成项目续接。
 
-## 1. 创建 Conda 环境
+产品主流程只包含点云项目功能；HLoc 定位、相机实时跟踪不在本程序的流程或运行依赖内。
 
-安装 [Miniconda](https://www.anaconda.com/docs/getting-started/miniconda/install) 或 Anaconda，下载本仓库源码，在 Anaconda Prompt 中切换到仓库根目录：
-
-```bat
-cd /d D:\实际路径\COLMAP_new
-conda create -n COLMAP python=3.11 -y
-conda run -n COLMAP python -m pip install -r requirements.txt
-```
-
-`imageio-ffmpeg` 为视频抽帧提供 FFmpeg。若已有名为 `COLMAP` 的环境，请先确认它适用于本项目，或修改下文命令及启动器中的环境名称。
-
-## 2. 安装 COLMAP
-
-### NVIDIA 显卡：Conda 安装示例
-
-RTX 3050、3060 和 RTX 20 系列可尝试安装 CUDA 版 COLMAP。下面的命令直接安装预编译软件包，无需自行编译；`cuda_129*` 用于选择 CUDA 12.9 版本。运行需要兼容 CUDA 12.9 的 NVIDIA 驱动；先用 `nvidia-smi` 检查驱动，必要时更新 NVIDIA 驱动。无需另行安装 CUDA Toolkit 或 PyTorch。
-
-```bat
-conda install -n COLMAP -c conda-forge "colmap=4.2.1=cuda_129*" -y
-conda run -n COLMAP where.exe colmap.exe
-```
-
-成功后，程序会优先使用环境中找到的 `colmap.exe`；也可在界面中手动选择上面命令显示的路径。
-
-若无可用 NVIDIA GPU，或驱动不支持 CUDA 12.9，可安装预编译的 CPU 版进行稀疏重建，同样无需自行编译：
-
-```bat
-conda install -n COLMAP -c conda-forge "colmap=4.2.1=cpu*" -y
-```
-
-CPU 版请在界面中关闭“使用 GPU”和“生成稠密点云”。COLMAP 的稠密重建需要 CUDA 版和可用的 NVIDIA GPU。
-
-### 手动下载
-
-如果 Conda 下载不通，可从 [COLMAP 官方 Releases](https://github.com/colmap/colmap/releases)下载适用于 Windows 的发行包并解压。将发行包的 `bin` 和 `plugins` 文件夹放入仓库根目录，或在界面的“COLMAP 程序”中选择解压目录下的 `bin\colmap.exe`。不要用发行包覆盖项目文件。
-
-如需回环检测，从 [COLMAP 下载页](https://demuc.de/colmap/)下载词汇树 `vocab_tree_faiss_flickr100K_words256K.bin`，放入 `models` 文件夹，或在界面中手动选择它。没有词汇树时可关闭回环检测。
+## 1. 目录约定
 
 ```text
 COLMAP_new/
-  point_cloud_gui.py
-  bin/colmap.exe
-  plugins/...
-  models/vocab_tree_faiss_flickr100K_words256K.bin
+  bin/colmap.exe          官方发行包的可执行文件（不进版本库）
+  plugins/                官方发行包的 Qt 插件（不进版本库）
+  models/                 词汇树等模型文件（不进版本库，可选）
+  video_frames/           抽帧模块程序目录（不存放截图成品）
+  Screenshot/<项目名>/     一个项目的全部输入图片 + project.json
+  Map/<项目名>/            唯一重建工作区：database.db、sparse/0、dense、fused.ply、检查点
+  point_cloud_gui.py      主程序
+  run_point_cloud_gui.bat 启动器
 ```
 
-## 3. 使用点云重建程序
+`Screenshot` 与 `Map` 使用同一个项目名，一一对应。程序不会用时间戳或自动编号另建
+一个工作区。
 
-在仓库根目录运行：
+## 2. 安装 COLMAP
+
+从 [COLMAP 官方 Releases](https://github.com/colmap/colmap/releases) 下载 Windows 发行包，
+解压后把发行包中的 **`bin` 和 `plugins` 两个文件夹完整**放到本目录：
+
+```text
+COLMAP_new/bin/colmap.exe
+COLMAP_new/plugins/...
+```
+
+程序只认 `bin/colmap.exe` 这一个位置，不会回退到系统 PATH、Conda 环境或其他未知版本。
+缺失时程序会在显示主窗口前弹出下载地址与预期位置，然后退出；不会自动下载或覆盖 COLMAP。
+
+需要回环检测时，把 `vocab_tree_faiss_flickr100K_words256K.bin` 放到 `models/`。
+没有它时“回环检测”不可用，其余流程不受影响。
+
+## 3. 安装 Python 环境
+
+项目 Python 程序统一使用 Conda 环境 `COLMAP`。首次安装时创建环境并安装依赖：
 
 ```bat
-conda run --no-capture-output -n COLMAP python point_cloud_gui.py
+conda create -n COLMAP python=3.11
+conda run -n COLMAP python -m pip install -r requirements.txt
 ```
 
-也可从已能识别 `conda` 命令的环境运行 `run_point_cloud_gui.bat`。若双击无法识别 Conda，请使用 Anaconda Prompt 执行上面的命令。
+GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧所需的 FFmpeg 可由
+`requirements.txt` 中的 `imageio-ffmpeg` 提供；如果系统 `PATH` 中已有 `ffmpeg`，也可以不装。
 
-视频素材先在“视频截取”页选择视频和输出目录，设置抽帧帧率及可选的开始、结束时间，然后点击“开始截取”。程序最多生成 1,000 张 JPEG。已有照片可跳过此步骤。
+## 4. 使用流程
 
-在“点云重建”页：
+双击 `run_point_cloud_gui.bat`。主窗口有固定三页，默认停在“点云重建”。
 
-1. 选择截图文件夹或已有照片目录，至少需要两张图片。
-2. 选择一个新的空目录作为结果工作区。
-3. 检查 COLMAP 程序和词袋树文件路径；不用回环检测时可关闭该选项。
-4. 按需设置相机遮罩、回环参数、线程数和相机焦距选项。
-5. 需要稠密点云时，启用“生成稠密点云”和“使用 GPU”，选择质量后点击“开始重建”。只需稀疏模型时关闭稠密点云。
-6. 查看日志和进度；可通过“中断并保留”中断，之后选择同一输入和工作区继续重建。
+### 4.1 视频截取
 
-完成后，稠密点云位于工作区的 `fused.ply`，稀疏模型位于 `sparse/0/`。每个新任务使用新的空工作区。
+1. 填写“项目名称”（必填）。截图固定写入 `Screenshot/<项目名>/`。
+2. 选择输入视频，设置帧率与可选的起止时间。
+3. 点击“开始截取”。
 
-仓库不包含 COLMAP 二进制文件、词汇树、本地环境、视频和重建结果。
+单次最多 1,000 张 JPEG。目标目录已存在时程序拒绝开始，不会覆盖或追加旧图。
+截取成功后写入 `project.json` 清单，并自动刷新重建页的项目列表；失败或中断时保留
+已生成的图片并显示状态。
+
+已经有照片时不需要这一步：把照片直接放进 `Screenshot/<项目名>/`，然后在重建页
+选择该项目即可。
+
+### 4.2 点云重建
+
+1. 在“截图项目”下拉框里选择项目。下拉框只列出 `Screenshot` 下含至少两张受支持图片
+   的目录，按名称不区分大小写排序。
+2. 工作区自动绑定为 `Map/<同名项目>`，不可编辑；不存在时自动创建。
+3. 按需调整重建设置，然后：
+   - **开始重建**：只在 `Map/<项目名>` 不存在或为空时可用。
+   - **继续重建**：只对存在检查点的未完成项目可用；点击时仍会重新执行全部校验。
+
+运行中可点“中断并保留”停止当前阶段，已完成的阶段和文件都会保留。
+
+### 4.3 点云查看
+
+页面只列出 `Map` 下含可读且非空 `fused.ply` 的项目，并显示 `fused.ply` 的完整路径。
+
+选择项目并点击“打开稠密点云”。在查看窗口中拖动旋转、滚轮缩放、双击恢复初始方向。
+初始视角沿用重建相机的图像方向。仅有 PLY 时以世界 +Z 朝上、+X 朝右显示。
+大型点云最多抽样显示 60,000 个点，原始 PLY 保持完整。
+
+## 5. 项目身份与续接
+
+`Screenshot/<项目名>/project.json` 与 `Map/<项目名>/project.json` 各保存一份清单：
+
+```json
+{
+  "schema_version": 1,
+  "project_id": "UUID",
+  "project_name": "room_a",
+  "images": [
+    { "relative_path": "frame_000001.jpg", "size_bytes": 123456, "sha256": "…" }
+  ]
+}
+```
+
+续接要求：两份清单一致、实际图片的路径/大小/SHA-256 与清单完全一致、`database.db`
+的 `images` 表与清单集合完全相等、`sparse/0` 通过 `model_analyzer` 确认已注册图像且
+点云非空、检查点状态未完成且 `completed_stage >= 3`。任何一项不满足都会拒绝并保持
+GUI 打开，且不修改任何文件。
+
+阶段索引固定为 0 特征提取、1 图像匹配、2 稀疏建图、3 图像去畸变、4 稠密深度、
+5 点云融合。`completed_stage = 3` 表示前三个阶段已完成，续接从索引 3 开始，不会再调用
+`feature_extractor`、matcher 或 `mapper`。
+
+## 6. 交接他人未完成的项目
+
+把对方的 `Screenshot/<项目名>/` 和 `Map/<项目名>/` 原样放到本机对应位置，选择同名项目
+续接即可。清单里不保存绝对路径，因此换机器、换盘符都能续接。
+
+缺少清单、数据库图像集合不符、检查点缺失或版本不受支持、只有 `fused.ply` 而没有可续接
+的稀疏状态时，程序一律报错并留在界面，不会自动导入或覆盖数据。
+
+## 7. 不进入版本库的内容
+
+`.gitignore` 排除 `Screenshot/`、`Map/`、`bin/`、`plugins/`、`models/`、`.venv/`、
+`.selftest/`、`*.ply`、视频文件与数据库文件。仓库只提交源代码、运行资源与文档。
