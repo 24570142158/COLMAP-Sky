@@ -18,6 +18,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -772,7 +773,6 @@ class ReconstructionPlan:
     start_stage: int
     options: ReconstructionOptions
     state: dict = field(default_factory=dict)
-    reset_partial_database: bool = False
 
 
 def ensure_project_directories(project_name: str) -> tuple[Path, Path]:
@@ -904,7 +904,6 @@ def prepare_resume_project(project_name: str, options: ReconstructionOptions) ->
             start_stage=0,
             options=options,
             state=state,
-            reset_partial_database=True,
         )
 
     if completed_stage < SPARSE_STAGES_DONE:
@@ -962,7 +961,7 @@ def prepare_resume_project(project_name: str, options: ReconstructionOptions) ->
 
 
 def reset_partial_feature_database(map_path: Path) -> None:
-    """清除未完成的特征提取数据库及 SQLite 临时文件。"""
+    """重置无法读取且不含可恢复特征的空数据库。"""
 
     for suffix in ("", "-wal", "-shm", "-journal"):
         path = map_path / f"{DATABASE_NAME}{suffix}"
@@ -973,6 +972,76 @@ def reset_partial_feature_database(map_path: Path) -> None:
                 path.unlink()
             except OSError as exc:
                 raise WorkflowError(f"无法重置未完成的特征数据库 {path}：{exc}") from exc
+
+
+def pending_feature_images(map_path: Path, images_dir: Path) -> tuple[list[str], bool]:
+    """返回还没有完整特征的图像名，以及数据库是否需要重置。"""
+
+    expected_names = [path.name for path in scan_project_images(images_dir)]
+    database_path = map_path / DATABASE_NAME
+    if not database_path.exists():
+        return expected_names, False
+    if not database_path.is_file():
+        raise WorkflowError(f"特征数据库路径不是文件：{database_path}")
+    if database_path.stat().st_size == 0:
+        return expected_names, True
+
+    try:
+        with database_path.open("rb") as handle:
+            signature = handle.read(16)
+    except OSError as exc:
+        raise WorkflowError(f"无法读取特征数据库 {database_path}：{exc}") from exc
+    if signature != b"SQLite format 3\x00":
+        raise WorkflowError(f"特征数据库不是有效的 SQLite 文件，已保留原文件：{database_path}")
+
+    connection = None
+    try:
+        connection = sqlite3.connect(str(database_path), timeout=10)
+        tables = {
+            str(row[0])
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        if "images" not in tables:
+            return expected_names, True
+        if not {"keypoints", "descriptors"}.issubset(tables):
+            return expected_names, True
+
+        image_rows = connection.execute("SELECT image_id, name FROM images").fetchall()
+        expected = {name.casefold() for name in expected_names}
+        image_names: dict[int, str] = {}
+        seen_names: set[str] = set()
+        for image_id, raw_name in image_rows:
+            name = normalize_relative(str(raw_name))
+            key = name.casefold()
+            if key in seen_names:
+                raise WorkflowError(f"特征数据库中存在重复图像名：{name}")
+            if key not in expected:
+                raise WorkflowError(f"特征数据库包含当前项目清单之外的图像：{name}")
+            seen_names.add(key)
+            image_names[int(image_id)] = name
+
+        keypoint_ids = {int(row[0]) for row in connection.execute("SELECT image_id FROM keypoints")}
+        descriptor_ids = {int(row[0]) for row in connection.execute("SELECT image_id FROM descriptors")}
+        feature_ids = keypoint_ids | descriptor_ids
+        if feature_ids - image_names.keys():
+            raise WorkflowError("特征数据库包含无法对应到图像的特征记录，已保留数据库供检查。")
+
+        complete_ids = keypoint_ids & descriptor_ids
+        incomplete_ids = feature_ids - complete_ids
+        if incomplete_ids:
+            connection.executemany("DELETE FROM keypoints WHERE image_id = ?", ((item,) for item in incomplete_ids))
+            connection.executemany("DELETE FROM descriptors WHERE image_id = ?", ((item,) for item in incomplete_ids))
+            connection.commit()
+
+        complete_names = {image_names[item].casefold() for item in complete_ids}
+        return [name for name in expected_names if name.casefold() not in complete_names], False
+    except WorkflowError:
+        raise
+    except sqlite3.Error as exc:
+        raise WorkflowError(f"无法检查特征数据库 {database_path}：{exc}。数据库已保留。") from exc
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def fused_ply_vertex_count(path: Path) -> int:
@@ -1909,34 +1978,72 @@ class PointCloudApp:
         self.log.configure(state="disabled")
         self._set_reconstruction_busy(True)
         prefix = "继续重建" if plan.mode == "resume" else "开始重建"
-        self.status_var.set(f"{prefix}：{plan.project_name}，从第 {plan.start_stage + 1} 个阶段开始")
+        if plan.mode == "resume" and plan.start_stage == 0:
+            self.status_var.set(f"{prefix}：{plan.project_name}，正在检查已完成的图像特征")
+        else:
+            self.status_var.set(f"{prefix}：{plan.project_name}，从第 {plan.start_stage + 1} 个阶段开始")
 
         self.worker = threading.Thread(target=self._run_reconstruction, args=(plan,), daemon=True)
         self.worker.start()
 
     def _run_reconstruction(self, plan: ReconstructionPlan) -> None:
         state_path_map = plan.map_path
+        image_list_path: Path | None = None
         try:
             stages = build_colmap_commands(plan.images_dir, plan.map_path, plan.options)
+            start_stage = plan.start_stage
+            if plan.mode == "resume" and start_stage == 0:
+                pending_names, reset_database = pending_feature_images(plan.map_path, plan.images_dir)
+                if reset_database:
+                    self.events.put(("log", "特征数据库为空或未初始化，正在重建数据库。"))
+                    reset_partial_feature_database(plan.map_path)
+
+                total_images = len(scan_project_images(plan.images_dir))
+                completed_images = total_images - len(pending_names)
+                if pending_names and completed_images:
+                    saved_options = ReconstructionOptions.from_dict(plan.state.get("options", {}))
+                    changed = []
+                    if plan.options.camera_mask != saved_options.camera_mask:
+                        changed.append("相机遮罩")
+                    if plan.options.use_gpu != saved_options.use_gpu:
+                        changed.append("GPU 特征提取")
+                    if changed:
+                        raise WorkflowError(
+                            "首阶段已有部分图像特征，续接时必须保持原特征设置：" + "、".join(changed)
+                        )
+                if not pending_names:
+                    start_stage = 1
+                    self.events.put(("log", "第一阶段的全部图像特征已写入数据库，跳过特征提取。"))
+                elif completed_images:
+                    image_list_path = plan.map_path / f".feature-extraction-{uuid.uuid4().hex}.txt"
+                    with image_list_path.open("w", encoding="utf-8", newline="\n") as handle:
+                        handle.write("\n".join(pending_names) + "\n")
+                    stages[0][1].extend(["--image_list_path", str(image_list_path)])
+                    self.events.put(
+                        ("log", f"已完成 {completed_images}/{total_images} 张特征，只继续处理剩余 {len(pending_names)} 张。")
+                    )
+                else:
+                    self.events.put(("log", f"数据库中没有完整图像特征，将处理全部 {total_images} 张图像。"))
+
+            self.completed_stages = start_stage
+            self.current_stage_index = start_stage
+            self.current_stage_name = STAGE_NAMES[start_stage] if start_stage < len(STAGE_NAMES) else ""
             total_weight = sum(STAGE_WEIGHTS[: len(stages)]) or 1
-            completed_weight = sum(STAGE_WEIGHTS[: min(plan.start_stage, len(stages))])
+            completed_weight = sum(STAGE_WEIGHTS[: min(start_stage, len(stages))])
             self.events.put(("log", f"项目：{plan.project_name}（project_id={plan.project_id}）"))
             self.events.put(("log", f"截图目录：{plan.images_dir}"))
             self.events.put(("log", f"点云工作区：{plan.map_path}"))
             self.events.put(("log", f"COLMAP：{COLMAP_EXE}"))
-            if plan.reset_partial_database:
-                self.events.put(("log", "首阶段尚未完成，正在清理未完成的特征数据库后重新提取特征。"))
-                reset_partial_feature_database(plan.map_path)
             if plan.mode == "resume":
-                self.events.put(("log", f"从检查点继续：已完成 {plan.start_stage} 个阶段，跳过阶段 1-{plan.start_stage}。"))
+                self.events.put(("log", f"从检查点继续：跳过前 {start_stage} 个已完成阶段。"))
 
             write_state(
                 state_path_map,
-                build_state(plan.project_id, STATUS_RUNNING, plan.start_stage, self.current_stage_name, plan.options.as_dict()),
+                build_state(plan.project_id, STATUS_RUNNING, start_stage, self.current_stage_name, plan.options.as_dict()),
             )
 
             for index, (stage_name, command) in enumerate(stages):
-                if index < plan.start_stage:
+                if index < start_stage:
                     self.events.put(("log", f"跳过已完成阶段：{stage_name}"))
                     continue
                 if self.cancel_requested:
@@ -1976,6 +2083,11 @@ class PointCloudApp:
             self._write_terminal_state(plan, STATUS_FAILED)
             self.events.put(("error", str(exc)))
         finally:
+            if image_list_path is not None:
+                try:
+                    image_list_path.unlink(missing_ok=True)
+                except OSError:
+                    self.events.put(("log", f"无法清理临时图像列表：{image_list_path}"))
             self.process = None
             self.current_stage_index = -1
             self.current_stage_name = ""
