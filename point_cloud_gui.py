@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import uuid
+import webbrowser
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -47,6 +48,10 @@ CAMERA_MASK_1920 = ROOT / "camera-mask-ui-1920x1080.png"
 APPLICATION_DIRECTORIES = (ROOT / "video_frames", MODELS_DIR, SCREENSHOT_ROOT, MAP_ROOT, ROOT / "logs")
 
 COLMAP_RELEASES_URL = "https://github.com/colmap/colmap/releases"
+VOCAB_TREE_DOWNLOAD_URL = (
+    "https://github.com/colmap/colmap/releases/download/3.11.1/"
+    "vocab_tree_faiss_flickr100K_words256K.bin"
+)
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp")
 VIDEO_EXTENSIONS = (".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm")
@@ -110,6 +115,10 @@ RE_TOTAL_FRAMES = re.compile(r"^total_frames=(\d+)\s*$")
 
 class WorkflowError(Exception):
     """用户可见的工作流错误：校验失败、COLMAP 阶段失败等。"""
+
+
+class MissingVocabularyTreeError(ValueError):
+    """已启用回环检测但缺少词袋树模型。"""
 
 
 class ManifestError(WorkflowError):
@@ -1794,10 +1803,11 @@ class PointCloudApp:
         if mask and not Path(mask).is_file():
             raise ValueError(f"相机遮罩文件不存在：{mask}")
         if self.loop_var.get() and not VOCAB_TREE.is_file():
-            raise ValueError(
-                "启用回环检测需要词袋树文件：\n"
-                f"{VOCAB_TREE}\n"
-                "请把它放到 models 目录，或关闭“回环检测”。"
+            raise MissingVocabularyTreeError(
+                "已启用回环检测，但找不到词袋树模型：\n"
+                f"{VOCAB_TREE}\n\n"
+                "下载后放到 models 目录，或关闭“回环检测”：\n"
+                f"{VOCAB_TREE_DOWNLOAD_URL}"
             )
         if not self.dense_var.get() and self.gpu_var.get() is False:
             pass
@@ -1828,6 +1838,15 @@ class PointCloudApp:
                 plan.map_path,
                 build_state(plan.project_id, STATUS_READY, 0, "", options.as_dict()),
             )
+        except MissingVocabularyTreeError as exc:
+            show_link_dialog(
+                self.root,
+                "缺少回环检测模型",
+                str(exc),
+                {VOCAB_TREE_DOWNLOAD_URL: "下载 vocab_tree_faiss_flickr100K_words256K.bin"},
+            )
+            self.status_var.set("缺少回环检测模型，未开始重建")
+            return
         except (WorkflowError, ValueError) as exc:
             messagebox.showerror("无法开始重建", str(exc), parent=self.root)
             self.status_var.set("校验未通过，未开始重建")
@@ -1845,6 +1864,15 @@ class PointCloudApp:
         try:
             options = self._collect_options()
             plan = prepare_resume_project(name, options)
+        except MissingVocabularyTreeError as exc:
+            show_link_dialog(
+                self.root,
+                "缺少回环检测模型",
+                str(exc),
+                {VOCAB_TREE_DOWNLOAD_URL: "下载 vocab_tree_faiss_flickr100K_words256K.bin"},
+            )
+            self.status_var.set("缺少回环检测模型，未继续重建")
+            return
         except (WorkflowError, ValueError) as exc:
             messagebox.showerror("无法继续重建", str(exc), parent=self.root)
             self.status_var.set("校验未通过，未继续重建")
@@ -2130,16 +2158,87 @@ def startup_error_message() -> str:
     )
 
 
-def show_startup_error(message: str, title: str = "无法启动：缺少 COLMAP") -> None:
+def show_link_dialog(
+    parent: tk.Misc,
+    title: str,
+    message: str,
+    links: dict[str, str],
+) -> None:
+    dialog = tk.Toplevel(parent)
+    dialog.title(title)
+    dialog.resizable(False, False)
+    dialog.transient(parent)
+    dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+
+    content = ttk.Frame(dialog, padding=16)
+    content.pack(fill="both", expand=True)
+
+    for line in message.splitlines():
+        if not line:
+            ttk.Frame(content, height=5).pack(fill="x")
+            continue
+        link_text = links.get(line)
+        if link_text is None:
+            ttk.Label(content, text=line, justify="left", wraplength=620).pack(fill="x", pady=1)
+            continue
+
+        link = tk.Label(
+            content,
+            text=link_text,
+            foreground="#0563C1",
+            cursor="hand2",
+            font=("Segoe UI", 9, "underline"),
+            anchor="w",
+            justify="left",
+            wraplength=620,
+        )
+        link.pack(fill="x", pady=1)
+        link.bind("<Button-1>", lambda _event, url=line: webbrowser.open(url, new=2))
+        link.bind("<Enter>", lambda event: event.widget.configure(foreground="#0B4F8A"))
+        link.bind("<Leave>", lambda event: event.widget.configure(foreground="#0563C1"))
+
+    buttons = ttk.Frame(content)
+    buttons.pack(fill="x", pady=(12, 0))
+    close_button = ttk.Button(buttons, text="关闭", command=dialog.destroy)
+    close_button.pack(side="right")
+    dialog.bind("<Return>", lambda _event: dialog.destroy())
+    dialog.bind("<Escape>", lambda _event: dialog.destroy())
+
+    dialog.update_idletasks()
+    width = dialog.winfo_reqwidth()
+    height = dialog.winfo_reqheight()
+    if parent.winfo_viewable():
+        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    else:
+        x = (dialog.winfo_screenwidth() - width) // 2
+        y = (dialog.winfo_screenheight() - height) // 2
+    dialog.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    dialog.grab_set()
+    close_button.focus_set()
+    dialog.wait_window()
+
+
+def show_startup_error(
+    message: str,
+    title: str = "无法启动：缺少 COLMAP",
+    links: dict[str, str] | None = None,
+) -> None:
     root = tk.Tk()
     root.withdraw()
-    messagebox.showerror(title, message, parent=root)
+    if links:
+        show_link_dialog(root, title, message, links)
+    else:
+        messagebox.showerror(title, message, parent=root)
     root.destroy()
 
 
 def main() -> int:
     if not COLMAP_EXE.is_file():
-        show_startup_error(startup_error_message())
+        show_startup_error(
+            startup_error_message(),
+            links={COLMAP_RELEASES_URL: COLMAP_RELEASES_URL},
+        )
         return 2
     try:
         ensure_application_directories()
