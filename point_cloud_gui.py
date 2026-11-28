@@ -2167,7 +2167,8 @@ def show_link_dialog(
     dialog = tk.Toplevel(parent)
     dialog.title(title)
     dialog.resizable(False, False)
-    dialog.transient(parent)
+    if parent.winfo_viewable():
+        dialog.transient(parent)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
 
     content = ttk.Frame(dialog, padding=16)

@@ -4,25 +4,7 @@ Windows 下的点云项目工具：视频截取 → COLMAP 稀疏/稠密重建 �
 
 产品主流程只包含点云项目功能；HLoc 定位、相机实时跟踪不在本程序的流程或运行依赖内。
 
-## 1. 目录约定
-
-```text
-COLMAP_new/
-  bin/colmap.exe          官方发行包的可执行文件（不进版本库）
-  plugins/                官方发行包的 Qt 插件（不进版本库）
-  models/                 词汇树等模型文件（不进版本库，可选）
-  video_frames/           抽帧模块程序目录（不存放截图成品）
-  logs/                   COLMAP 运行日志
-  Screenshot/<项目名>/     一个项目的全部输入图片 + project.json
-  Map/<项目名>/            唯一重建工作区：database.db、sparse/0、dense、fused.ply、检查点
-  point_cloud_gui.py      主程序
-  run_point_cloud_gui.bat 启动器
-```
-
-`Screenshot` 与 `Map` 使用同一个项目名，一一对应。程序不会用时间戳或自动编号另建
-一个工作区。
-
-## 2. 安装 COLMAP
+## 1. 安装 COLMAP
 
 从 [COLMAP 官方 Releases](https://github.com/colmap/colmap/releases) 下载 Windows 发行包，
 解压后把发行包中的 **`bin` 和 `plugins` 两个文件夹完整**放到本目录：
@@ -37,10 +19,10 @@ COLMAP_new/plugins/...
 找到 COLMAP 后，程序会自动创建 `video_frames/`、`models/`、`Screenshot/`、`Map/` 和 `logs/`。
 重建设置默认启用项目目录中的 `camera-mask-ui-1920x1080.png`，也可在页面中更换。
 
-需要回环检测时，把 `vocab_tree_faiss_flickr100K_words256K.bin` 放到 `models/`。
-没有它时“回环检测”不可用，其余流程不受影响。
+需要回环检测时，下载 [vocab_tree_faiss_flickr100K_words256K.bin](https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words256K.bin)，
+放到项目根目录的 `models/` 文件夹中。没有该模型时，请关闭“回环检测”后再开始重建。
 
-## 3. 安装 Python 环境
+## 2. 安装 Python 环境
 
 项目 Python 程序统一使用 Conda 环境 `COLMAP`。首次安装时创建环境并安装依赖：
 
@@ -52,11 +34,11 @@ conda run -n COLMAP python -m pip install -r requirements.txt
 GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧所需的 FFmpeg 可由
 `requirements.txt` 中的 `imageio-ffmpeg` 提供；如果系统 `PATH` 中已有 `ffmpeg`，也可以不装。
 
-## 4. 使用流程
+## 3. 使用流程
 
 双击 `run_point_cloud_gui.bat`。主窗口有固定三页，默认停在“点云重建”。
 
-### 4.1 视频截取
+### 3.1 视频截取
 
 1. 填写“项目名称”（必填）。截图固定写入 `Screenshot/<项目名>/`。
 2. 选择输入视频，设置帧率与可选的起止时间。
@@ -69,7 +51,7 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 已经有照片时不需要这一步：把照片直接放进 `Screenshot/<项目名>/`，然后在重建页
 选择该项目即可。
 
-### 4.2 点云重建
+### 3.2 点云重建
 
 1. 在“截图项目”下拉框里选择项目。下拉框只列出 `Screenshot` 下含至少两张受支持图片
    的目录，按名称不区分大小写排序。
@@ -80,7 +62,7 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 
 运行中可点“中断并保留”停止当前阶段，已完成的阶段和文件都会保留。
 
-### 4.3 点云查看
+### 3.3 点云查看
 
 页面只列出 `Map` 下含可读且非空 `fused.ply` 的项目，并显示 `fused.ply` 的完整路径。
 
@@ -88,7 +70,7 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 初始视角沿用重建相机的图像方向。仅有 PLY 时以世界 +Z 朝上、+X 朝右显示。
 大型点云最多抽样显示 60,000 个点，原始 PLY 保持完整。
 
-## 5. 项目身份与续接
+## 4. 项目身份与续接
 
 `Screenshot/<项目名>/project.json` 与 `Map/<项目名>/project.json` 各保存一份清单：
 
@@ -112,7 +94,7 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 5 点云融合。`completed_stage = 3` 表示前三个阶段已完成，续接从索引 3 开始，不会再调用
 `feature_extractor`、matcher 或 `mapper`。
 
-## 6. 交接他人未完成的项目
+## 5. 交接他人未完成的项目
 
 把对方的 `Screenshot/<项目名>/` 和 `Map/<项目名>/` 原样放到本机对应位置，选择同名项目
 续接即可。清单里不保存绝对路径，因此换机器、换盘符都能续接。
@@ -120,7 +102,7 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 缺少清单、数据库图像集合不符、检查点缺失或版本不受支持、只有 `fused.ply` 而没有可续接
 的稀疏状态时，程序一律报错并留在界面，不会自动导入或覆盖数据。
 
-## 7. 不进入版本库的内容
+## 6. 不进入版本库的内容
 
 `.gitignore` 排除 `Screenshot/`、`Map/`、`bin/`、`plugins/`、`models/`、`.venv/`、
 `.selftest/`、`*.ply`、视频文件与数据库文件。仓库只提交源代码、运行资源与文档。
