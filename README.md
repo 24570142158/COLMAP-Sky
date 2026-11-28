@@ -106,3 +106,11 @@ GUI 启动器和拖拽抽帧入口都固定使用 `conda run -n COLMAP`。抽帧
 
 `.gitignore` 排除 `Screenshot/`、`Map/`、`bin/`、`plugins/`、`models/`、`.venv/`、
 `.selftest/`、`*.ply`、视频文件与数据库文件。仓库只提交源代码、运行资源与文档。
+
+## 7. 参考文献
+
+本项目使用 COLMAP 进行点云重建。相关方法请参考：
+
+1. Schönberger, J. L., & Frahm, J.-M. (2016). *Structure-from-Motion Revisited*. Conference on Computer Vision and Pattern Recognition (CVPR).
+2. Schönberger, J. L., Zheng, E., Pollefeys, M., & Frahm, J.-M. (2016). *Pixelwise View Selection for Unstructured Multi-View Stereo*. European Conference on Computer Vision (ECCV).
+3. Schönberger, J. L., Price, T., Sattler, T., Frahm, J.-M., & Pollefeys, M. (2016). *A Vote-and-Verify Strategy for Fast Spatial Verification in Image Retrieval*. Asian Conference on Computer Vision (ACCV).
